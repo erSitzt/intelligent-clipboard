@@ -9,6 +9,14 @@ set -euo pipefail
 VER="${1:?Version fehlt}"
 PC="${2:?ProductCode fehlt}"
 
+# Der Dateiversionsvergleich in Intune erwartet vier Stellen. Eine Release-Version hat
+# drei, ein Bau aus main hat die Laufnummer schon als vierte – deshalb auffuellen statt
+# blind ".0" anhaengen.
+DATEIVERSION="$VER"
+while [ "$(printf '%s' "$DATEIVERSION" | tr -cd . | wc -c)" -lt 3 ]; do
+  DATEIVERSION="$DATEIVERSION.0"
+done
+
 cat <<INFO
 Intelligent Clipboard $VER
 ==========================
@@ -29,5 +37,5 @@ Erkennung (Registrierung, 64 Bit)
 Erkennung (Datei, alternativ)
   Pfad          %ProgramFiles%\Intelligent Clipboard
   Datei         IntelligentClipboard.exe
-  Vergleich     Version, ist mindestens $VER.0
+  Vergleich     Version, ist mindestens $DATEIVERSION
 INFO
