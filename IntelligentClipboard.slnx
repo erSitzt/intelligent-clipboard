@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/IntelligentClipboard.Core/IntelligentClipboard.Core.csproj" />
+    <Project Path="src/IntelligentClipboard.App/IntelligentClipboard.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/IntelligentClipboard.Core.Tests/IntelligentClipboard.Core.Tests.csproj" />
+  </Folder>
+</Solution>

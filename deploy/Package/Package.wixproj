@@ -1,0 +1,22 @@
+<Project Sdk="WixToolset.Sdk/6.0.2">
+  <PropertyGroup>
+    <OutputName>IntelligentClipboard</OutputName>
+    <OutputType>Package</OutputType>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <!-- Die Version kommt aus der App, damit MSI und exe nie auseinanderlaufen. -->
+    <ProductVersion Condition="'$(ProductVersion)' == ''">1.0.0</ProductVersion>
+    <!-- Verzeichnis mit der selbstenthaltenen Veröffentlichung (siehe build.sh package). -->
+    <PublishDir Condition="'$(PublishDir)' == ''">$(MSBuildThisFileDirectory)..\..\artifacts\publish\</PublishDir>
+    <!-- Wird von build.sh aus der Version abgeleitet: pro Version stabil, zwischen Versionen
+         verschieden. Nur so bleibt der Deinstallationsbefehl dokumentierbar und ein
+         Major Upgrade trotzdem möglich. -->
+    <ProductCode Condition="'$(ProductCode)' == ''">*</ProductCode>
+    <DefineConstants>ProductVersion=$(ProductVersion);ProductCode=$(ProductCode);PublishDir=$(PublishDir)</DefineConstants>
+    <SuppressIces>ICE61</SuppressIces>
+    <!-- Die ICE-Prüfung darf auf diesen Rechnern per Richtlinie nicht laufen (WIX1105). -->
+    <SuppressValidation>true</SuppressValidation>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="6.0.2" />
+  </ItemGroup>
+</Project>

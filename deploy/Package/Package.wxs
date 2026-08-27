@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+
+  <!--
+    Maschinenweites Paket für Intelligent Clipboard.
+
+    Installiert wird bewusst nach %ProgramFiles%: die AppLocker-Standardregel gibt
+    %PROGRAMFILES%\* für "Jeder" frei. Ein Pfad unterhalb von %LOCALAPPDATA% würde für
+    normale Benutzer blockiert – dort läuft eine solche Anwendung nur als Administrator.
+  -->
+  <Package
+      Name="Intelligent Clipboard"
+      Manufacturer="expert Warenvertrieb GmbH"
+      Version="$(ProductVersion)"
+      ProductCode="$(ProductCode)"
+      UpgradeCode="15006AD4-8CDF-4B91-B9E3-7972E630E10A"
+      Scope="perMachine"
+      Compressed="yes"
+      InstallerVersion="500"
+      Codepage="1252"
+      Language="1031">
+
+    <SummaryInformation Description="Zwischenablage für Excel-Daten mit Formatabfrage" />
+
+    <MajorUpgrade
+        AllowSameVersionUpgrades="yes"
+        DowngradeErrorMessage="Es ist bereits eine neuere Version von [ProductName] installiert. Bitte deinstallieren Sie diese zuerst." />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <Property Id="ARPHELPLINK" Value="https://zentrale.expert.de" />
+    <Property Id="DISABLEADVTSHORTCUTS" Value="1" />
+
+    <!--
+      Das Programm liegt als Symbol im Infobereich und hält damit seine eigene .exe offen.
+      Ohne das hier würde jedes Upgrade und jede Deinstallation einen Neustart verlangen.
+      taskkill läuft als SYSTEM und erreicht deshalb auch Sitzungen anderer Benutzer.
+    -->
+    <CustomAction
+        Id="LaufendeInstanzBeenden"
+        Directory="SystemFolder"
+        ExeCommand="&quot;[SystemFolder]taskkill.exe&quot; /F /IM IntelligentClipboard.exe"
+        Execute="immediate"
+        Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="LaufendeInstanzBeenden" Before="InstallValidate" />
+    </InstallExecuteSequence>
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="Intelligent Clipboard" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="Main" Title="Intelligent Clipboard" Level="1" AllowAbsent="no">
+      <ComponentGroupRef Id="Programmdateien" />
+      <ComponentRef Id="Autostart" />
+      <ComponentRef Id="Startmenue" />
+      <ComponentRef Id="Registrierung" />
+    </Feature>
+
+    <!--
+      Selbstenthaltene Veröffentlichung: exe, Core.dll und die .NET-Laufzeit. Die beiden
+      kleinen PDB-Dateien bleiben bewusst drin, damit im Protokoll lesbare Aufrufliste
+      statt reiner Adressen steht.
+    -->
+    <ComponentGroup Id="Programmdateien" Directory="INSTALLFOLDER">
+      <Files Include="$(PublishDir)**" />
+    </ComponentGroup>
+
+    <!--
+      Autostart für alle Benutzer des PCs. Das an die Befehlszeile angehängte Argument
+      (autostart, mit zwei vorangestellten Bindestrichen) erlaubt der Anwendung, einen Start
+      aus dem Autostart zu erkennen: wer die Option in den Einstellungen abwählt,
+      bekommt sie nicht durch das nächste Paketupdate zurück, weil die Abwahl im Benutzerprofil
+      liegt und nicht in der Registrierung.
+    -->
+    <Component Id="Autostart" Directory="INSTALLFOLDER" Guid="54D775B6-C93E-4EC0-8E72-D11D87899BAC" Bitness="always64">
+      <RegistryValue
+          Root="HKLM"
+          Key="Software\Microsoft\Windows\CurrentVersion\Run"
+          Name="IntelligentClipboard"
+          Type="string"
+          Value="&quot;[INSTALLFOLDER]IntelligentClipboard.exe&quot; --autostart"
+          KeyPath="yes" />
+    </Component>
+
+    <Component Id="Startmenue" Directory="ProgramMenuFolder" Guid="D216BFE3-D406-42A4-AD4A-CDFBF3EBE630" Bitness="always64">
+      <Shortcut
+          Id="StartmenueVerknuepfung"
+          Name="Intelligent Clipboard"
+          Description="Excel-Daten beim Einfügen umformatieren"
+          Target="[INSTALLFOLDER]IntelligentClipboard.exe"
+          WorkingDirectory="INSTALLFOLDER" />
+      <RemoveFolder Id="StartmenueAufraeumen" On="uninstall" />
+      <RegistryValue
+          Root="HKLM"
+          Key="Software\expert\IntelligentClipboard"
+          Name="Startmenue"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
+    </Component>
+
+    <!-- Ankerpunkt für die Erkennungsregeln in Intune und PDQ Inventory. -->
+    <Component Id="Registrierung" Directory="INSTALLFOLDER" Guid="A26EA576-97E2-4D7E-B78F-4A5C94B244BC" Bitness="always64">
+      <RegistryValue
+          Root="HKLM"
+          Key="Software\expert\IntelligentClipboard"
+          Name="Version"
+          Type="string"
+          Value="$(ProductVersion)"
+          KeyPath="yes" />
+      <RegistryValue
+          Root="HKLM"
+          Key="Software\expert\IntelligentClipboard"
+          Name="InstallPath"
+          Type="string"
+          Value="[INSTALLFOLDER]" />
+    </Component>
+
+  </Package>
+</Wix>
