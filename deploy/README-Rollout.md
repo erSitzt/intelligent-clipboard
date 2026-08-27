@@ -59,7 +59,8 @@ nicht in der Registrierung, **setzt kein Paketupdate diese Entscheidung zurück*
 
 ## Intune – Win32-App
 
-Datei: `artifacts/IntelligentClipboard-<Version>.intunewin`
+Datei: `artifacts/IntelligentClipboard-<Version>.intunewin` – aus `./build.sh intunewin`
+oder aus dem GitHub-Release zum Tag `v<Version>`.
 
 | Feld | Wert |
 |---|---|
@@ -125,7 +126,10 @@ oder über einen Registry-Scanner auf
 ## Aktualisierung
 
 1. `<Version>` in `src/IntelligentClipboard.App/IntelligentClipboard.App.csproj` erhöhen.
-2. `./build.sh package && ./build.sh intunewin`
+2. Paket erzeugen – entweder von Hand mit `./build.sh package && ./build.sh intunewin`,
+   oder über GitHub: `git tag v<Version> && git push origin v<Version>`. Der Tag baut
+   dieselben Dateien und hängt sie an ein Release. Der ProductCode wird in beiden Fällen
+   aus der Versionsnummer abgeleitet und ist deshalb identisch.
 3. Neues MSI verteilen. Das Paket ist als *Major Upgrade* eingerichtet: die alte Version wird
    automatisch entfernt, eine laufende Instanz vorher beendet. Kein Neustart, keine
    Deinstallation von Hand.

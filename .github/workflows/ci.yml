@@ -1,0 +1,70 @@
+name: CI
+
+# Pushes auf main laufen ueber release.yml – dort wird ohnehin gebaut, getestet
+# und veroeffentlicht. Hier geht es um alles davor.
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Bauen, testen, paketieren
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Abhaengigkeiten wiederherstellen
+        run: dotnet restore IntelligentClipboard.slnx
+
+      - name: Bauen
+        run: dotnet build IntelligentClipboard.slnx -c Release --no-restore --nologo
+
+      - name: Testen
+        run: >
+          dotnet test IntelligentClipboard.slnx -c Release --no-build --nologo
+          --logger "trx;LogFileName=test-results.trx"
+          --results-directory artifacts/test-results
+
+      - name: Version bestimmen
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="$(sed -n 's|.*<Version>\(.*\)</Version>.*|\1|p' \
+            src/IntelligentClipboard.App/IntelligentClipboard.App.csproj)"
+          echo "value=$BASE.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+
+      # Das MSI hier mitzubauen faengt Fehler in Package.wxs ab, bevor ein Tag
+      # gesetzt wird – der Paketbau ist der Schritt, der lokal am seltensten laeuft.
+      - name: Paket bauen
+        uses: ./.github/actions/build-package
+        with:
+          version: ${{ steps.version.outputs.value }}
+
+      - name: Testergebnisse sichern
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: artifacts/test-results/
+          retention-days: 7
+
+      - name: Paket sichern
+        uses: actions/upload-artifact@v4
+        with:
+          name: paket-${{ steps.version.outputs.value }}
+          path: |
+            artifacts/*.msi
+            artifacts/*.zip
+            artifacts/deployment-info.txt
+          retention-days: 14

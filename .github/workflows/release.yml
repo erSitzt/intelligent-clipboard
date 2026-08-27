@@ -1,0 +1,176 @@
+name: Release
+
+# Zwei Kanaele aus einem Ablauf:
+#   Tag v1.2.3   -> Release "v1.2.3" mit Version 1.2.3
+#   Push auf main-> Release "latest" (Vorabversion) mit Version <csproj>.<Laufnummer>
+# Die vierte Stelle interessiert den Windows Installer beim Versionsvergleich nicht;
+# weil der ProductCode aber aus der vollen Nummer abgeleitet wird, laesst sich jeder
+# latest-Bau ueber den anderen installieren (MajorUpgrade, AllowSameVersionUpgrades).
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Bauen und veroeffentlichen
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Version und Kanal bestimmen
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="$(sed -n 's|.*<Version>\(.*\)</Version>.*|\1|p' \
+            src/IntelligentClipboard.App/IntelligentClipboard.App.csproj)"
+
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            VERSION="${TAG#v}"
+            PRERELEASE=false
+            TITLE="Intelligent Clipboard $VERSION"
+            if [[ "$VERSION" != "$BASE" ]]; then
+              echo "::warning::Tag $TAG und <Version>$BASE</Version> in der csproj laufen auseinander. Gebaut wird $VERSION."
+            fi
+          else
+            VERSION="$BASE.$GITHUB_RUN_NUMBER"
+            TAG="latest"
+            PRERELEASE=true
+            TITLE="Letzter Stand ($VERSION)"
+          fi
+
+          {
+            echo "value=$VERSION"
+            echo "tag=$TAG"
+            echo "prerelease=$PRERELEASE"
+            echo "title=$TITLE"
+          } >> "$GITHUB_OUTPUT"
+          echo "$TITLE aus $GITHUB_REF" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Testen
+        run: dotnet test IntelligentClipboard.slnx -c Release --nologo
+
+      - name: Paket bauen
+        id: paket
+        uses: ./.github/actions/build-package
+        with:
+          version: ${{ steps.version.outputs.value }}
+
+      # Das Werkzeug von Microsoft liegt nicht im Repository. Faellt der Download aus,
+      # soll das den Release nicht kippen: das MSI ist das Artefakt, das zaehlt, und
+      # ./build.sh intunewin erzeugt die Datei jederzeit nachtraeglich.
+      - name: intunewin erzeugen
+        id: intunewin
+        continue-on-error: true
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+          WERKZEUG: https://raw.githubusercontent.com/microsoft/Microsoft-Win32-Content-Prep-Tool/master/IntuneWinAppUtil.exe
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o IntuneWinAppUtil.exe "$WERKZEUG"
+          mkdir -p intune/source intune/out
+          cp "artifacts/IntelligentClipboard-$VERSION.msi" intune/source/
+          ./IntuneWinAppUtil.exe \
+            -c "$(cygpath -w "$PWD/intune/source")" \
+            -s "IntelligentClipboard-$VERSION.msi" \
+            -o "$(cygpath -w "$PWD/intune/out")" -q
+          cp "intune/out/IntelligentClipboard-$VERSION.intunewin" artifacts/
+
+      - name: Hinweis, falls intunewin fehlt
+        if: steps.intunewin.outcome == 'failure'
+        shell: bash
+        run: echo "::warning::Die .intunewin-Datei konnte nicht erzeugt werden und fehlt im Release. Ersatzweise lokal './build.sh intunewin' ausfuehren."
+
+      - name: Release-Text schreiben
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+          PRODUCT_CODE: ${{ steps.paket.outputs.product-code }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "$TAG" = "latest" ]; then
+            EINLEITUNG="Automatischer Bau des aktuellen Standes von \`main\` (Commit \`${GITHUB_SHA:0:7}\`). Zum Ausprobieren, nicht zum Verteilen."
+          else
+            EINLEITUNG="Freigegebene Version fuer Intune und PDQ Deploy."
+          fi
+
+          cat > release-notes.md <<NOTES
+          $EINLEITUNG
+
+          | | |
+          |---|---|
+          | Version | \`$VERSION\` |
+          | ProductCode | \`$PRODUCT_CODE\` |
+          | UpgradeCode | \`{15006AD4-8CDF-4B91-B9E3-7972E630E10A}\` |
+
+          **Installation**
+
+          \`\`\`
+          msiexec /i "IntelligentClipboard-$VERSION.msi" /qn /norestart
+          \`\`\`
+
+          **Deinstallation**
+
+          \`\`\`
+          msiexec /x "$PRODUCT_CODE" /qn /norestart
+          \`\`\`
+
+          Das MSI ist maschinenweit und selbstenthalten, installiert nach
+          \`%ProgramFiles%\Intelligent Clipboard\\\` und braucht kein .NET auf dem Client.
+          Das portable ZIP ist nur zum Ausprobieren gedacht – unter AppLocker laeuft eine
+          .exe ausserhalb von \`%ProgramFiles%\` bei normalen Benutzern nicht.
+
+          Alle Felder fuer Intune und PDQ stehen in \`deployment-info.txt\` und in
+          [deploy/README-Rollout.md](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/deploy/README-Rollout.md).
+          NOTES
+
+          cat release-notes.md
+
+      # Der rollende latest-Release wird ersetzt, damit Tag und Anhaenge immer auf
+      # den gebauten Commit zeigen. Ein Versions-Release wird nur ergaenzt.
+      - name: Veroeffentlichen
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          TITLE: ${{ steps.version.outputs.title }}
+        run: |
+          set -euo pipefail
+          DATEIEN=(artifacts/*.msi artifacts/*.zip artifacts/deployment-info.txt)
+          for f in artifacts/*.intunewin; do
+            if [ -e "$f" ]; then DATEIEN+=("$f"); fi
+          done
+
+          if [ "$TAG" = "latest" ]; then
+            gh release delete "$TAG" --cleanup-tag --yes || true
+            gh release create "$TAG" "${DATEIEN[@]}" \
+              --target "$GITHUB_SHA" \
+              --title "$TITLE" \
+              --notes-file release-notes.md \
+              --prerelease
+          elif gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${DATEIEN[@]}" --clobber
+          else
+            gh release create "$TAG" "${DATEIEN[@]}" \
+              --title "$TITLE" \
+              --notes-file release-notes.md \
+              --generate-notes
+          fi
+
+          gh release view "$TAG" >> "$GITHUB_STEP_SUMMARY"

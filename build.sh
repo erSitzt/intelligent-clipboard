@@ -24,12 +24,10 @@ version() {
   grep -oP '(?<=<Version>)[^<]+' src/IntelligentClipboard.App/IntelligentClipboard.App.csproj
 }
 
+# Ableitung und Rollout-Text liegen in deploy/, damit die Release-Pipeline
+# dieselben Werte erzeugt wie ein Bau von Hand.
 produktcode() {
-  python3 -c "
-import uuid, sys
-ns = uuid.UUID('15006AD4-8CDF-4B91-B9E3-7972E630E10A')
-print('{' + str(uuid.uuid5(ns, 'IntelligentClipboard ' + sys.argv[1])).upper() + '}')
-" "$1"
+  python3 deploy/product-code.py "$1"
 }
 
 # Die laufende Instanz hält ihre eigene .exe offen – vor dem Veröffentlichen beenden.
@@ -97,28 +95,7 @@ case "${1:-publish}" in
 
     # Die Eckdaten, die in Intune und PDQ eingetragen werden müssen, direkt mit ausgeben –
     # der ProductCode ändert sich mit jeder Version.
-    cat > "$ARTEFAKTE/deployment-info.txt" <<INFO
-Intelligent Clipboard $VER
-==========================
-
-Paket           artifacts/IntelligentClipboard-$VER.msi
-ProductCode     $PC
-UpgradeCode     {15006AD4-8CDF-4B91-B9E3-7972E630E10A}
-Zielordner      %ProgramFiles%\Intelligent Clipboard\
-
-Installation    msiexec /i "IntelligentClipboard-$VER.msi" /qn /norestart
-Deinstallation  msiexec /x "$PC" /qn /norestart
-
-Erkennung (Registrierung, 64 Bit)
-  Schlüssel     HKEY_LOCAL_MACHINE\SOFTWARE\expert\IntelligentClipboard
-  Wert          Version
-  Vergleich     Zeichenfolge, gleich "$VER"
-
-Erkennung (Datei, alternativ)
-  Pfad          %ProgramFiles%\Intelligent Clipboard
-  Datei         IntelligentClipboard.exe
-  Vergleich     Version, ist mindestens $VER.0
-INFO
+    bash deploy/deployment-info.sh "$VER" "$PC" > "$ARTEFAKTE/deployment-info.txt"
 
     echo
     cat "$ARTEFAKTE/deployment-info.txt"

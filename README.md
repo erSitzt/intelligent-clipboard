@@ -73,6 +73,30 @@ Alle Angaben für Intune und PDQ Deploy stehen in
 **[deploy/README-Rollout.md](deploy/README-Rollout.md)**, die versionsabhängigen Codes in
 `artifacts/deployment-info.txt`.
 
+### Fertige Pakete von GitHub
+
+Selbst bauen muss man dafür nichts – GitHub Actions erzeugt dieselben Artefakte:
+
+| Auslöser | Release | Version |
+|---|---|---|
+| Tag `v1.2.3` | `v1.2.3` | `1.2.3` – die freigegebene Fassung für den Rollout |
+| Push auf `main` | `latest` | `1.2.3.<Laufnummer>` – Vorabversion zum Ausprobieren |
+
+Jedes Release enthält das MSI, die `.intunewin`, `deployment-info.txt` mit dem ProductCode
+und ein portables ZIP. Eine neue Version herausgeben:
+
+```bash
+# <Version> in src/IntelligentClipboard.App/IntelligentClipboard.App.csproj erhöhen, dann
+git tag v1.2.3 && git push origin v1.2.3
+```
+
+Der Tag bestimmt die Versionsnummer. Weicht er von der csproj ab, gewinnt der Tag und der
+Ablauf schreibt eine Warnung. Pull Requests bauen MSI und ZIP ebenfalls, hängen sie aber nur
+als Workflow-Artefakt an – so fällt ein Fehler in `Package.wxs` auf, bevor ein Tag gesetzt ist.
+
+Das portable ZIP ist nur zum Ausprobieren gedacht: unter AppLocker läuft eine `.exe`
+außerhalb von `%ProgramFiles%` bei normalen Benutzern nicht.
+
 ## Entwicklung
 
 Gebaut wird aus WSL heraus mit dem Windows-SDK (.NET 10):

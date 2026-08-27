@@ -1,0 +1,98 @@
+name: Paket bauen
+description: >
+  Veroeffentlicht die Anwendung selbstenthaltend, baut daraus MSI und portables ZIP
+  und legt alles zusammen mit deployment-info.txt in artifacts/ ab.
+
+inputs:
+  version:
+    description: Versionsnummer ohne fuehrendes v, z. B. 1.2.3 oder 1.2.3.47
+    required: true
+
+outputs:
+  product-code:
+    description: Der aus der Version abgeleitete MSI-ProductCode
+    value: ${{ steps.codes.outputs.product-code }}
+  msi:
+    description: Pfad zum fertigen MSI, relativ zum Arbeitsverzeichnis
+    value: ${{ steps.codes.outputs.msi }}
+  zip:
+    description: Pfad zum portablen ZIP, relativ zum Arbeitsverzeichnis
+    value: ${{ steps.codes.outputs.zip }}
+
+runs:
+  using: composite
+  steps:
+    - name: ProductCode ableiten
+      id: codes
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        PY="$(command -v python3 || command -v python)"
+        PC="$("$PY" deploy/product-code.py "$VERSION")"
+        echo "product-code=$PC"                                     >> "$GITHUB_OUTPUT"
+        echo "msi=artifacts/IntelligentClipboard-$VERSION.msi"      >> "$GITHUB_OUTPUT"
+        echo "zip=artifacts/IntelligentClipboard-$VERSION-portable.zip" >> "$GITHUB_OUTPUT"
+        echo "Version $VERSION, ProductCode $PC"
+
+    # Selbstenthalten und nicht als Einzeldatei: genau das Layout, das Package.wxs
+    # ueber <Files Include="$(PublishDir)**" /> einsammelt.
+    - name: Veroeffentlichen (selbstenthalten)
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        rm -rf artifacts/publish
+        dotnet publish src/IntelligentClipboard.App/IntelligentClipboard.App.csproj \
+          -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false \
+          -p:Version="$VERSION" -o artifacts/publish --nologo
+
+    # Ausgabepfade fuer das WiX-Projekt muessen absolut sein: relative Angaben
+    # loest MSBuild gegen deploy/Package/ auf, nicht gegen die Projektwurzel.
+    - name: MSI bauen
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        PRODUCT_CODE: ${{ steps.codes.outputs.product-code }}
+      run: |
+        set -euo pipefail
+        WS="${GITHUB_WORKSPACE//\\//}"
+        dotnet build deploy/Package/Package.wixproj -c Release --nologo \
+          -p:ProductVersion="$VERSION" \
+          -p:ProductCode="$PRODUCT_CODE" \
+          -p:PublishDir="$WS/artifacts/publish/" \
+          -p:OutputPath="$WS/artifacts/msi/" \
+          -p:IntermediateOutputPath="$WS/artifacts/obj-wix/"
+        cp artifacts/msi/IntelligentClipboard.msi "artifacts/IntelligentClipboard-$VERSION.msi"
+
+    # Zusaetzlich zum MSI eine Einzeldatei zum Ausprobieren ohne Installation.
+    # Fuer den Rollout ist weiterhin das MSI gedacht: nur %ProgramFiles% ist
+    # unter AppLocker fuer jeden freigegeben.
+    - name: Portables ZIP bauen
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        rm -rf artifacts/portable
+        dotnet publish src/IntelligentClipboard.App/IntelligentClipboard.App.csproj \
+          -c Release -r win-x64 --self-contained true \
+          -p:PublishSingleFile=true \
+          -p:IncludeNativeLibrariesForSelfExtract=true \
+          -p:EnableCompressionInSingleFile=true \
+          -p:Version="$VERSION" -o artifacts/portable --nologo
+        rm -f artifacts/portable/*.pdb
+        powershell -NoProfile -Command \
+          "Compress-Archive -Path 'artifacts/portable/*' -DestinationPath 'artifacts/IntelligentClipboard-$VERSION-portable.zip' -Force"
+
+    - name: deployment-info.txt schreiben
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        PRODUCT_CODE: ${{ steps.codes.outputs.product-code }}
+      run: |
+        set -euo pipefail
+        bash deploy/deployment-info.sh "$VERSION" "$PRODUCT_CODE" > artifacts/deployment-info.txt
+        cat artifacts/deployment-info.txt
