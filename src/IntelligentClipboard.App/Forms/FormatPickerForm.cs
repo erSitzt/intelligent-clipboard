@@ -107,14 +107,17 @@ internal sealed class FormatPickerForm : Form
 
     private Control CreateChoices(out TextBox customBox)
     {
-        var panel = new FlowLayoutPanel
+        // Alle Auswahlknöpfe müssen im selben Container liegen, sonst bildet Windows Forms
+        // getrennte Gruppen und das eigene Trennzeichen ließe sich zusätzlich zu 1–7 anwählen.
+        var panel = new TableLayoutPanel
         {
-            FlowDirection = FlowDirection.TopDown,
+            ColumnCount = 2,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            WrapContents = false,
             Dock = DockStyle.Fill,
         };
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
         var index = 1;
         foreach (var profile in _settings.Profiles)
@@ -124,32 +127,27 @@ internal sealed class FormatPickerForm : Form
                 Text = $"&{index}   {profile.Label}",
                 Tag = profile,
                 AutoSize = true,
+                Anchor = AnchorStyles.Left,
                 Margin = new Padding(3, 1, 3, 1),
             };
             radio.CheckedChanged += (_, _) => UpdatePreview();
             _choices.Add(radio);
-            panel.Controls.Add(radio);
+            panel.Controls.Add(radio, 0, index - 1);
+            panel.SetColumnSpan(radio, 2);
             index++;
         }
-
-        var customRow = new FlowLayoutPanel
-        {
-            FlowDirection = FlowDirection.LeftToRight,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            WrapContents = false,
-            Margin = new Padding(0),
-        };
 
         var customRadio = new RadioButton
         {
             Text = $"&{index}   Eigenes Trennzeichen:",
             Tag = null,
             AutoSize = true,
+            Anchor = AnchorStyles.Left,
             Margin = new Padding(3, 4, 3, 1),
         };
         customRadio.CheckedChanged += (_, _) => UpdatePreview();
         _choices.Add(customRadio);
+        panel.Controls.Add(customRadio, 0, index - 1);
 
         customBox = new TextBox
         {
@@ -167,17 +165,27 @@ internal sealed class FormatPickerForm : Form
         };
         customBox.Enter += (_, _) => customRadio.Checked = true;
 
-        customRow.Controls.Add(customRadio);
-        customRow.Controls.Add(box);
-        customRow.Controls.Add(new Label
+        // Eingabefeld und Hinweis füllen die zweite Spalte derselben Zeile – der
+        // Auswahlknopf selbst bleibt ein direktes Kind von <c>panel</c>.
+        var customInput = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.LeftToRight,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = false,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0),
+        };
+        customInput.Controls.Add(box);
+        customInput.Controls.Add(new Label
         {
             Text = "(\\t für Tabulator)",
             AutoSize = true,
             ForeColor = SystemColors.GrayText,
             Margin = new Padding(3, 7, 3, 1),
         });
+        panel.Controls.Add(customInput, 1, index - 1);
 
-        panel.Controls.Add(customRow);
         return panel;
     }
 
@@ -186,7 +194,18 @@ internal sealed class FormatPickerForm : Form
         var paste = new Button { Text = "&Einfügen", DialogResult = DialogResult.OK, AutoSize = true, Margin = new Padding(6, 0, 0, 0) };
         var cancel = new Button { Text = "&Abbrechen", DialogResult = DialogResult.Cancel, AutoSize = true, Margin = new Padding(6, 0, 0, 0) };
 
-        paste.Click += (_, _) => Result = BuildSelectedProfile();
+        paste.Click += (_, _) =>
+        {
+            Result = BuildSelectedProfile();
+            if (Result is not null)
+                return;
+
+            // Eigenes Trennzeichen gewählt, aber Feld leer: Dialog offen lassen,
+            // sonst schlösse er sich, ohne etwas einzufügen.
+            DialogResult = DialogResult.None;
+            _customDelimiter.Focus();
+            _customDelimiter.SelectAll();
+        };
 
         AcceptButton = paste;
         CancelButton = cancel;
@@ -270,7 +289,17 @@ internal sealed class FormatPickerForm : Form
             var index = e.KeyCode - Keys.D1;
             if (index < _choices.Count)
             {
-                _choices[index].Checked = true;
+                var choice = _choices[index];
+                choice.Checked = true;
+
+                // Beim eigenen Trennzeichen gleich ins Eingabefeld springen,
+                // sonst wäre die Auswahl ohne Maus nicht zu Ende zu führen.
+                if (choice.Tag is null)
+                {
+                    _customDelimiter.Focus();
+                    _customDelimiter.SelectAll();
+                }
+
                 e.Handled = true;
                 e.SuppressKeyPress = true;
                 return;
