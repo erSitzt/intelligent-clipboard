@@ -13,8 +13,11 @@ auch als Markdown-Tabelle, SQL-IN-Liste oder JSON.
 | **Strg+Umschalt+V** | Abfrage erzwingen – auch bei Text, den die Erkennung nicht als Tabelle einstuft. |
 | **Strg+Alt+V** | Ohne Abfrage im zuletzt gewählten Format einfügen. |
 
-Im Auswahlfenster wählen die Zifferntasten 1–9 direkt, Enter fügt ein, Esc bricht ab
-(dann wird nichts eingefügt). Die Vorschau zeigt das Ergebnis vor dem Einfügen.
+Im Auswahlfenster wählen die Zifferntasten 1–9 direkt, Enter fügt im gewählten Format ein.
+**Esc fügt unverändert ein** – der ursprüngliche Inhalt wird einfach durchgereicht, mit allen
+Formaten: Ein kopierter Excel-Bereich bleibt dabei ein Raster und wird nicht zu Text. Wer gar
+nichts einfügen will, nimmt *Abbrechen* (Alt+A) oder das Schließfeld. Die Vorschau zeigt das
+Ergebnis vor dem Einfügen.
 
 Nach dem Einfügen wird der ursprüngliche Inhalt wiederhergestellt – dieselbe Kopie
 lässt sich also anschließend weiterhin als Raster in Excel einfügen.

@@ -89,6 +89,9 @@ internal sealed class FormatPickerForm : Form
 
     public FormatProfile? Result { get; private set; }
 
+    /// <summary>Was der Aufrufer tun soll. Ohne Zutun bleibt es beim Abbruch.</summary>
+    public PickerOutcome Outcome { get; private set; } = PickerOutcome.Abgebrochen;
+
     public bool RememberChoice => _remember.Checked;
 
     private Control CreateHeader()
@@ -198,7 +201,10 @@ internal sealed class FormatPickerForm : Form
         {
             Result = BuildSelectedProfile();
             if (Result is not null)
+            {
+                Outcome = PickerOutcome.Umgewandelt;
                 return;
+            }
 
             // Eigenes Trennzeichen gewählt, aber Feld leer: Dialog offen lassen,
             // sonst schlösse er sich, ohne etwas einzufügen.
@@ -220,6 +226,16 @@ internal sealed class FormatPickerForm : Form
         };
         panel.Controls.Add(cancel);
         panel.Controls.Add(paste);
+
+        // Esc tut jetzt etwas, statt nur abzubrechen – das muss man sehen können.
+        panel.Controls.Add(new Label
+        {
+            Text = "Esc fügt unverändert ein",
+            AutoSize = true,
+            ForeColor = SystemColors.GrayText,
+            Margin = new Padding(6, 7, 12, 0),
+        });
+
         return panel;
     }
 
@@ -307,6 +323,25 @@ internal sealed class FormatPickerForm : Form
         }
 
         base.OnKeyDown(e);
+    }
+
+    /// <summary>
+    /// Esc reicht das Original unverändert durch, statt nur abzubrechen: Wer das Fenster
+    /// ungefragt vor sich hat, will meist einfach einfügen. Abgebrochen wird weiterhin über
+    /// „Abbrechen“ (Alt+A) oder das Schließfeld – dann wird nichts eingefügt.
+    /// </summary>
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        // ProcessCmdKey läuft vor ProcessDialogKey, wo Esc sonst die CancelButton auslöst.
+        if (keyData == Keys.Escape)
+        {
+            Result = null;
+            Outcome = PickerOutcome.Unveraendert;
+            DialogResult = DialogResult.OK;
+            return true;
+        }
+
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     protected override void OnLoad(EventArgs e)

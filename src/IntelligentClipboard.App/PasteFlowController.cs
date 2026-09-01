@@ -24,8 +24,18 @@ internal sealed class PasteFlowController(AppSettings settings, ClipboardWatcher
     private const int FocusSettleMs = 60;
 
     private string? _rememberedText;
-    private FormatProfile? _rememberedProfile;
+    private PasteChoice? _rememberedChoice;
     private bool _running;
+
+    /// <summary>Die Entscheidung aus der Abfrage: umwandeln, unverändert einfügen oder nichts tun.</summary>
+    private readonly record struct PasteChoice(PickerOutcome Outcome, FormatProfile? Profile)
+    {
+        public static readonly PasteChoice Abgebrochen = new(PickerOutcome.Abgebrochen, null);
+
+        public static readonly PasteChoice Unveraendert = new(PickerOutcome.Unveraendert, null);
+
+        public static PasteChoice Umgewandelt(FormatProfile profile) => new(PickerOutcome.Umgewandelt, profile);
+    }
 
     public async Task RunAsync(PasteTrigger trigger)
     {
@@ -65,13 +75,21 @@ internal sealed class PasteFlowController(AppSettings settings, ClipboardWatcher
         }
 
         var table = TsvTableParser.Parse(snapshot.Text);
-        var profile = SelectProfile(trigger, snapshot, table);
-        if (profile is null)
+        var choice = SelectProfile(trigger, snapshot, table);
+
+        if (choice.Outcome == PickerOutcome.Abgebrochen)
         {
             Log.Info("Abgebrochen – es wird nichts eingefügt");
             return;
         }
 
+        if (choice.Outcome == PickerOutcome.Unveraendert)
+        {
+            await PasteUnchangedAsync(target).ConfigureAwait(true);
+            return;
+        }
+
+        var profile = choice.Profile!;
         var transformed = TableFormatter.Format(table, profile);
         if (transformed.Length == 0)
         {
@@ -101,18 +119,45 @@ internal sealed class PasteFlowController(AppSettings settings, ClipboardWatcher
             Restore(snapshot, backup);
     }
 
-    private FormatProfile? SelectProfile(PasteTrigger trigger, ClipboardSnapshot snapshot, TableData table)
+    /// <summary>
+    /// Esc: Das Original bleibt unangetastet in der Zwischenablage und wird nur durchgereicht.
+    /// Damit kommen auch die reichen Formate beim Ziel an – ein kopierter Excel-Bereich landet
+    /// in Excel oder Word wieder als Raster und nicht als Text. Nichts wiederherzustellen gibt
+    /// es hinterher, weil nichts überschrieben wurde.
+    /// </summary>
+    private async Task PasteUnchangedAsync(IntPtr target)
+    {
+        HookState.Injecting = true;
+        try
+        {
+            ForegroundHelper.Activate(target);
+            await Task.Delay(FocusSettleMs).ConfigureAwait(true);
+            await PasteInjector.SendPasteAsync().ConfigureAwait(true);
+            Log.Info("Unverändert eingefügt");
+
+            // Erst wenn das Ziel eingefügt hat, darf wieder abgefangen werden.
+            await Task.Delay(Math.Clamp(settings.RestoreDelayMs, 0, 5000)).ConfigureAwait(true);
+        }
+        finally
+        {
+            HookState.Injecting = false;
+        }
+    }
+
+    private PasteChoice SelectProfile(PasteTrigger trigger, ClipboardSnapshot snapshot, TableData table)
     {
         if (trigger == PasteTrigger.OhneAbfrage)
-            return settings.LastProfile;
+            return PasteChoice.Umgewandelt(settings.LastProfile);
 
         if (trigger != PasteTrigger.AbfrageErzwungen
             && settings.AskOncePerCopy
-            && _rememberedProfile is not null
+            && _rememberedChoice is { } remembered
             && string.Equals(_rememberedText, snapshot.Text, StringComparison.Ordinal))
         {
-            Log.Info($"Gemerktes Format „{_rememberedProfile.Label}\" wird erneut verwendet");
-            return _rememberedProfile;
+            Log.Info(remembered.Outcome == PickerOutcome.Unveraendert
+                ? "Gemerkt: unverändert einfügen"
+                : $"Gemerktes Format „{remembered.Profile!.Label}\" wird erneut verwendet");
+            return remembered;
         }
 
         HookState.PickerOpen = true;
@@ -120,15 +165,24 @@ internal sealed class PasteFlowController(AppSettings settings, ClipboardWatcher
         {
             using var picker = new FormatPickerForm(table, settings);
             var result = picker.ShowDialog();
-            if (result != DialogResult.OK || picker.Result is null)
-                return null;
 
-            var chosen = picker.Result;
+            var choice = (result, picker.Outcome, picker.Result) switch
+            {
+                (DialogResult.OK, PickerOutcome.Unveraendert, _) => PasteChoice.Unveraendert,
+                (DialogResult.OK, PickerOutcome.Umgewandelt, { } gewaehlt) => PasteChoice.Umgewandelt(gewaehlt),
+                _ => PasteChoice.Abgebrochen,
+            };
 
-            if (chosen.Id.StartsWith("__", StringComparison.Ordinal))
-                settings.CustomDelimiter = chosen.Delimiter.Replace("\t", "\\t", StringComparison.Ordinal);
-            else
-                settings.LastProfileId = chosen.Id;
+            if (choice.Outcome == PickerOutcome.Abgebrochen)
+                return choice;
+
+            if (choice.Profile is { } chosen)
+            {
+                if (chosen.Id.StartsWith("__", StringComparison.Ordinal))
+                    settings.CustomDelimiter = chosen.Delimiter.Replace("\t", "\\t", StringComparison.Ordinal);
+                else
+                    settings.LastProfileId = chosen.Id;
+            }
 
             settings.AskOncePerCopy = picker.RememberChoice;
             settings.Save();
@@ -136,15 +190,15 @@ internal sealed class PasteFlowController(AppSettings settings, ClipboardWatcher
             if (picker.RememberChoice)
             {
                 _rememberedText = snapshot.Text;
-                _rememberedProfile = chosen;
+                _rememberedChoice = choice;
             }
             else
             {
                 _rememberedText = null;
-                _rememberedProfile = null;
+                _rememberedChoice = null;
             }
 
-            return chosen;
+            return choice;
         }
         finally
         {
